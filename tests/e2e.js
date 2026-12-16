@@ -664,6 +664,7 @@ test('points: short lessons pay nothing, a lesson pays once a week, pay is the t
   ok((await text(page)).includes('at least 8 minutes'), 'reward screen says why');
   const r1 = await kidDoes(page, ids[0], { minutes: 10, wrong: all });
   eq(r1.breakdown, [['Final test: 0 of 3 right ($0.00 of $3.00)', 0]], 'a real try with 0% earns nothing: only the test pays');
+  eq(await page.evaluate(() => [testDollars(1, 3), testDollars(7, 15), testDollars(8, 15), testDollars(1, 2), testDollars(15, 15)]), [0, 0, 1.6, 1.5, 3], 'under 50% pays nothing; from 50% the same share of $3');
   await momLogin(page);
   await page.evaluate(id => { S.week.core = S.week.core.filter(x => x !== id); go('lessons'); }, ids[0]); // Mom tries to add it again the same week
   await act(page, 'assignLesson', ids[0]);
@@ -1695,7 +1696,7 @@ test('a perfect 15-question test pays exactly $3, whatever the points rate', asy
   eq(await page.evaluate(() => [S.points.balance, S.points.balance / S.settings.rate]), [750, 3], 'paid exactly $3');
   // Mom can change the most a lesson pays
   await page.evaluate(() => go('rewards'));
-  ok((await text(page)).includes('A perfect final test pays $3.00 (750 points at this rate)'), 'Rewards explains the pay');
+  ok((await text(page)).includes('A perfect final test pays $3.00 (750 points at this rate)') && (await text(page)).includes('Under 50% right pays nothing'), 'Rewards explains the pay and the floor');
   await page.fill('#maxTestIn', '2'); await act(page, 'saveMaxTest');
   eq(await page.evaluate(() => [maxTestDollars(), testDollars(15, 15), testDollars(13, 15)]), [2, 2, 1.73], 'new cap, rounded down to the cent');
   return page;
@@ -1709,11 +1710,11 @@ test('retest: Mom assigns it, the first try isn’t paid, new questions, right a
   await act(page, 'kidStart', id);
   await play(page, { minutes: 15, stopAt: 'testintro' });
   const firstIds = await page.evaluate(() => S.attempt.steps.filter(s => s.k === 'check').map(s => s.id));
-  const wrong = await page.evaluate(ids => ids.slice(0, 8).map(i => S.lessons[S.attempt.lessonId].check.find(q => q.id === i).prompt), firstIds);
+  const wrong = await page.evaluate(ids => ids.slice(0, 6).map(i => S.lessons[S.attempt.lessonId].check.find(q => q.id === i).prompt), firstIds);
   await act(page, 'testGo');
   await play(page, { minutes: 10, wrong });
   const r1 = await S(page, 'S.results[0]');
-  eq([r1.checkRight, r1.checkTotal], [7, 15], 'first test 7 of 15');
+  eq([r1.checkRight, r1.checkTotal], [9, 15], 'first test 9 of 15 (60%, over the 50% floor)');
   ok(r1.points > 0 && r1.pending, 'points waiting for Mom');
   ok(!(await text(page)).match(/Retest/), 'still no retest button for Aanya');
   // Mom reviews and asks for a retest instead of accepting
@@ -1897,6 +1898,66 @@ test('minimum 10: a lesson started before the bank was built waits at the test, 
   const r = await S(page, 'S.results[0]');
   eq([r.checkTotal, r.points, r.dollars], [15, 300, 3], '15 of 15 pays $3');
   return page;
+});
+
+test('reset points to 0: Mom confirms, a backup is offered, waiting points are cleared, lessons stay, new points count', async () => {
+  const { page, ids } = await freshWithLessons(['Topic A', 'Topic B', 'Topic C']);
+  await page.evaluate(ids => ids.forEach(id => addToWeek(id, true)), ids);
+  await kidLogin(page);
+  const a = await kidDoes(page, ids[0], { minutes: 10 });
+  const b = await kidDoes(page, ids[1], { minutes: 10 });
+  await momLogin(page);
+  await page.evaluate(id => A.acceptResult(id), a.id);
+  eq(await page.evaluate(() => [S.points.balance, pendingPts()]), [300, 300], 'one paid, one waiting');
+  await page.evaluate(() => go('rewards'));
+  const dl = page.waitForEvent('download');
+  await act(page, 'resetPoints');
+  ok((await dl).suggestedFilename().includes('balance-3.00'), 'backup saved first, with the old balance');
+  eq(await page.evaluate(() => [S.points.balance, S.points.earned, pendingPts()]), [0, 0, 0], 'balance, earned and waiting all 0');
+  const st = await S(page);
+  eq(st.order.length, 3, 'lessons kept');
+  eq(st.results.length, 2, 'results kept');
+  ok(st.results.find(r => r.id === b.id).rejected, 'the waiting one is marked not paid');
+  ok((await text(page)).includes('Points reset to 0 (was 300)') && (await text(page)).includes('Last reset'), 'history and the card say so');
+  await page.evaluate(id => A.acceptResult(id), b.id);
+  eq(await S(page, 'S.points.balance'), 0, 'accepting an old result pays nothing');
+  await tick(page, MIN);
+  await kidLogin(page);
+  const c = await kidDoes(page, ids[2], { minutes: 10 });
+  await momLogin(page);
+  await page.evaluate(id => A.acceptResult(id), c.id);
+  eq(await S(page, 'S.points.balance'), c.points, 'points after the reset count from 0');
+  return page;
+});
+
+test('reset points to 0 syncs: the other device can’t bring old points back, even by accepting before it syncs', async () => {
+  const gist = new FakeGist();
+  const { page: laptop, ids } = await freshWithLessons(['Topic One', 'Topic Two']);
+  await laptop.evaluate(ids => ids.forEach(id => addToWeek(id, true)), ids);
+  const code = await turnOnSync(laptop, gist);
+  let ipad;
+  try {
+    ipad = await joinSync(gist, code);
+    await kidLogin(ipad);
+    const r0 = await kidDoes(ipad, ids[0], { minutes: 12 });
+    const r1 = await kidDoes(ipad, ids[1], { minutes: 12 });
+    await ipad.evaluate(id => A.acceptResult(id), r0.id);
+    await sync(ipad); await sync(laptop);
+    eq(await laptop.evaluate(() => [S.points.balance, pendingPts()]), [300, 300], 'laptop has the points');
+    await tick(ipad, MIN); await setTime(laptop, ipad.now); // the two clocks agree (her lessons moved the iPad's on)
+    await laptop.evaluate(() => { window.confirm = m => !/backup/.test(m); A.resetPoints(); }); // reset, no backup this time
+    await tick(laptop, MIN); await tick(ipad, MIN);
+    await ipad.evaluate(id => A.acceptResult(id), r1.id); // the iPad hasn't heard yet
+    await sync(laptop); await sync(ipad); await sync(laptop);
+    for (const [name, p] of [['laptop', laptop], ['iPad', ipad]]) {
+      eq(await p.evaluate(() => [S.points.balance, pendingPts()]), [0, 0], name + ': still 0 after sync');
+      ok(await p.evaluate(id => S.results.find(r => r.id === id).rejected, r1.id), name + ': the late accept shows as not paid');
+    }
+    await ipad.evaluate(() => addPoints(50, 'After reset'));
+    await sync(ipad); await sync(laptop);
+    eq(await laptop.evaluate(() => S.points.balance), 50, 'new points after the reset sync as usual');
+  } finally { await closeOther(ipad); }
+  return laptop;
 });
 
 (async () => {

@@ -347,6 +347,7 @@ const CONFIG = {
   // (Mom can change it in Rewards); less than perfect pays the same share (80% right = 80% of it). The cap is in
   // dollars, so changing points-per-$1 never makes one test worth more than the cap.
   MAX_TEST_DOLLARS: 3,
+  PAY_FLOOR: 0.5,               // a final test under this score pays nothing (Andrew, 2026-12-16): guessing on 3-4 choices scores about 30%
   POINTS: { streakBonus: 50, streakEvery: 3 },
   DEFAULT_RATE: 100,             // points per $1 (Mom can change this in Rewards)
   STORAGE_KEY: 'g5tutor.v1',
@@ -358,7 +359,7 @@ const CONFIG = {
   WEEK_MIN_MINUTES: 8,           // a finished lesson counts toward the week only with at least this much real work
   WEEK_BONUS: 2,                 // bonus slots Mom can add after the 3 (they unlock once 3 are done)
   // Bonus lessons pay the same as core ones (no 2x: that would make a perfect bonus test $6, over the $3 cap).
-  VERSION: 'v23 · 28 Nov',        // shown on the first screen so you can tell which copy you are running
+  VERSION: 'v23 · 16 Dec',        // shown on the first screen so you can tell which copy you are running
 };
 // NOTE: there is deliberately no API key here. Mom pastes it in Settings.
 
@@ -384,7 +385,7 @@ const money = n => '$' + (Math.round(n * 100) / 100).toFixed(2);
 const ptRate = () => S.settings.rate || CONFIG.DEFAULT_RATE;
 const maxTestDollars = () => { const v = +S.settings.maxTest; return v > 0 ? v : CONFIG.MAX_TEST_DOLLARS; };
 // pay for a final test, in dollars (whole cents, rounded down so it never goes over the cap)
-const testDollars = (right, total) => total > 0 ? Math.floor(100 * maxTestDollars() * Math.min(right, total) / total + 1e-9) / 100 : 0;
+const testDollars = (right, total) => total > 0 && right / total >= CONFIG.PAY_FLOOR - 1e-9 ? Math.floor(100 * maxTestDollars() * Math.min(right, total) / total + 1e-9) / 100 : 0;
 const dollarsToPts = d => Math.floor(d * ptRate() + 1e-9); // rounded down: never worth more than d
 const fmtDate = t => new Date(t).toLocaleDateString(undefined, { month: 'short', day: 'numeric' });
 const gcd = (a, b) => { a = Math.abs(a); b = Math.abs(b); while (b) [a, b] = [b, a % b]; return a; };
@@ -2902,8 +2903,8 @@ A.assignRetest = async (rid, el) => {
 /* A result made since v23 holds its pay in dollars; its points follow the points-per-$1 rate when Mom accepts,
    so a rate change can never make one test pay more than the cap. */
 const resultPts = r => r.dollars != null ? dollarsToPts(r.dollars) : (r.points || 0);
-const pendingPts = () => S.results.filter(r => r.pending && !r.accepted).reduce((t, r) => t + resultPts(r), 0);
-function acceptOne(r) { if (!r || r.accepted) return; r.accepted = true; if (r.pending) { r.points = resultPts(r); if (r.breakdown && r.breakdown[0] && r.dollars != null) r.breakdown[0][1] = r.points; addPoints(r.points, 'Lesson: ' + r.title + (r.dollars != null ? ` (${money(r.dollars)})` : ''), 'acc-' + r.id); r.pending = false; } }
+const pendingPts = () => S.results.filter(r => r.pending && !r.accepted && !preReset(r)).reduce((t, r) => t + resultPts(r), 0);
+function acceptOne(r) { if (!r || r.accepted) return; r.accepted = true; if (preReset(r)) { r.pending = false; r.rejected = true; return; } if (r.pending) { r.points = resultPts(r); if (r.breakdown && r.breakdown[0] && r.dollars != null) r.breakdown[0][1] = r.points; addPoints(r.points, 'Lesson: ' + r.title + (r.dollars != null ? ` (${money(r.dollars)})` : ''), 'acc-' + r.id); r.pending = false; } }
 A.acceptResult = id => { acceptOne(S.results.find(x => x.id === id)); save(); toast('Accepted ✓'); render(); };
 A.acceptAll = () => { const n = S.results.filter(r => !r.accepted).length; S.results.filter(r => !r.accepted).forEach(acceptOne); save(); toast(`Accepted ${n} ✓`); render(); };
 A.rejectResult = id => { const r = S.results.find(x => x.id === id); if (!r || r.accepted || !confirm('Don’t pay the points for this lesson?')) return; r.accepted = true; r.pending = false; r.rejected = true; save(); toast('Not paid.'); render(); };
@@ -2938,7 +2939,7 @@ VIEWS.rewards = () => {
 <div class="card"><h2>${esc(kidName())} has ${S.points.balance} points</h2><p class="muted">That’s ${money(S.points.balance / rate)} at ${rate} points per $1.</p>
 <label>Points per $1</label><div class="row"><input type="number" inputmode="numeric" min="1" id="rateIn" value="${rate}"><button class="ghost" style="flex:0" data-a="saveRate">Save</button></div>
 <label>Most a lesson can pay (perfect final test), $</label><div class="row"><input type="number" inputmode="decimal" min="0.01" step="0.01" id="maxTestIn" value="${maxTestDollars()}"><button class="ghost" style="flex:0" data-a="saveMaxTest">Save</button></div>
-<p class="muted"><small>A perfect final test pays ${money(maxTestDollars())} (${dollarsToPts(maxTestDollars())} points at this rate). Less than perfect pays the same share: 80% right pays ${money(testDollars(4, 5))}. Three lessons a week can pay up to ${money(maxTestDollars() * CONFIG.WEEK_GOAL)}, or ${money(maxTestDollars() * (CONFIG.WEEK_GOAL + CONFIG.WEEK_BONUS))} with both bonus lessons. ${esc(kidName())} sees her points in dollars.</small></p>
+<p class="muted"><small>A perfect final test pays ${money(maxTestDollars())} (${dollarsToPts(maxTestDollars())} points at this rate). Less than perfect pays the same share: 80% right pays ${money(testDollars(4, 5))}. Under ${Math.round(CONFIG.PAY_FLOOR * 100)}% right pays nothing. Three lessons a week can pay up to ${money(maxTestDollars() * CONFIG.WEEK_GOAL)}, or ${money(maxTestDollars() * (CONFIG.WEEK_GOAL + CONFIG.WEEK_BONUS))} with both bonus lessons. ${esc(kidName())} sees her points in dollars.</small></p>
 <label>Pay out (she spent points on something)</label><div class="row"><input type="number" inputmode="decimal" min="0" step="0.01" id="payIn" placeholder="$ amount"><button class="ghost" style="flex:0" data-a="payOut">Take points</button></div></div>
 <h3>Goals (what she’s saving for)</h3>
 <div class="card">${S.goals.length ? `<ul class="list">${S.goals.map(g => `<li class="item"><div class="grow"><div class="t">${esc(g.name)} ${g.done ? '✓' : ''}</div><div class="s">${money(g.price)} = ${Math.round(g.price * rate)} points</div></div>
@@ -2949,8 +2950,9 @@ VIEWS.rewards = () => {
 <div class="card">${S.redeemables.length ? `<ul class="list">${S.redeemables.map(r => `<li class="item"><div class="grow t">${esc(r.name)}</div><span class="chip">${r.points} pts</span><button class="sm" data-a="redeem" data-v="${r.id}">Redeem</button><button class="sm" data-a="redeemDel" data-v="${r.id}">✕</button></li>`).join('')}</ul>` : '<p class="muted">e.g. “30 min screen time”, “Pick dinner”.</p>'}
   <div class="row" style="margin-top:10px"><input data-bind="RW:rname" placeholder="Reward" value="${esc(FORMS.RW.rname)}"><input data-bind="RW:rpts" type="number" inputmode="numeric" placeholder="Points" style="max-width:120px" value="${esc(FORMS.RW.rpts)}"><button class="ghost" style="flex:0" data-a="redeemAdd">Add</button></div></div>
 <h3>How points are earned</h3>
-<div class="card kv"><span>Perfect final test (8+ minutes on the lesson, once a week each)</span><b>${money(maxTestDollars())}</b><span>Final test, not perfect</span><b>same share: score × ${money(maxTestDollars())}</b><span>Bonus lesson</span><b>same as any lesson</b><span>Practice, warm-up, paper work, mistake reviews and fix-ups, self-corrections</span><b>0</b></div>
+<div class="card kv"><span>Perfect final test (8+ minutes on the lesson, once a week each)</span><b>${money(maxTestDollars())}</b><span>Final test, not perfect</span><b>same share: score × ${money(maxTestDollars())}</b><span>Final test under ${Math.round(CONFIG.PAY_FLOOR * 100)}% right</span><b>${money(0)}</b><span>Bonus lesson</span><b>same as any lesson</b><span>Practice, warm-up, paper work, mistake reviews and fix-ups, self-corrections</span><b>0</b></div>
 <p class="muted"><small>Points wait until you accept the result (Home → results to check). If you give a retest instead, only the test you accept pays.</small></p>
+<h3>Start over</h3><div class="card"><p class="muted" style="margin-top:0">Sets ${esc(kidName())}’s points to 0, including points waiting for you. Lessons, results, goals and settings stay.${resetAt() ? ` Last reset ${esc(fmtDate(resetAt()))}.` : ''}</p><button class="ghost" data-a="resetPoints">Reset points to 0</button></div>
 <h3>History</h3><div class="card">${S.points.log.length ? `<ul class="list">${S.points.log.slice(-15).reverse().map(x => `<li class="item"><div class="grow"><div class="t">${esc(x.why)}</div><div class="s">${new Date(x.t).toLocaleString()}</div></div><b>${x.n > 0 ? '+' : ''}${x.n || ''}</b></li>`).join('')}</ul>` : '<p class="muted">Nothing yet.</p>'}</div>`;
 };
 A.payOut = () => {
@@ -2959,6 +2961,17 @@ A.payOut = () => {
   if (pts > S.points.balance) { toast(`She has ${money(S.points.balance / rate)} (${S.points.balance} points).`); return; }
   if (!confirm(`Take ${pts} points (${money(d)}) from ${kidName()}?`)) return;
   addPoints(-pts, 'Paid out ' + money(d)); save(); toast('Done. ' + S.points.balance + ' points left.'); render();
+};
+A.resetPoints = () => {
+  const n = kidName();
+  if (!confirm(`Reset ${n}’s points to 0? Her balance and any points waiting for you are cleared, and she starts again from 0. Lessons, results, goals, rewards and settings stay. This can’t be undone.`)) return;
+  if (confirm('Save a backup file first? (Recommended: it has her points as they are now.)')) A.exportData();
+  const t = Date.now();
+  S.results.forEach(r => { if (!r.accepted && r.at <= t) { r.accepted = true; r.pending = false; r.rejected = true; } });
+  S.points.resetAt = t;
+  S.points.log.push({ id: 'reset-' + uid(), t, n: 0, why: `Points reset to 0 (was ${S.points.balance})` });
+  Object.assign(S.points, ledgerTotals(S.points.log));
+  save(); toast(`${n}’s points are now 0.`); render();
 };
 A.saveMaxTest = () => { const v = Math.round(100 * +$('#maxTestIn').value) / 100, old = maxTestDollars(); if (v > 0 && v !== old) { S.settings.maxTest = v; S.points.log.push({ id: uid(), t: Date.now(), n: 0, why: `Most per lesson changed: ${money(old)} → ${money(v)}` }); save(); toast('Saved.'); render(); } else if (!(v > 0)) toast('Type a dollar amount.'); };
 A.saveRate = () => { const v = Math.round(+$('#rateIn').value), old = S.settings.rate || 100; if (v >= 1 && v !== old) { S.settings.rate = v; S.points.log.push({ id: uid(), t: Date.now(), n: 0, why: `Rate changed: ${old} → ${v} points per $1` }); save(); toast('Saved.'); render(); } };
@@ -3112,7 +3125,16 @@ function ledgerFix() {
   if (db || de) { S.points.log.unshift({ id: 'carry-' + uid(), t: 0, n: db, e: de, why: 'Points from before sync' }); changed = true; }
   return changed;
 }
-function ledgerTotals(log) { return log.reduce((a, x) => ({ balance: a.balance + (x.n || 0), earned: a.earned + (x.e != null ? x.e : Math.max(0, x.n || 0)) }), { balance: 0, earned: 0 }); }
+/* Mom's "Reset points to 0" (Andrew, 2026-12-16) stores S.points.resetAt. Everything in the ledger up to then
+   is ignored, and so is any payment for a result from before it, even one a device that hadn't synced yet
+   accepts later. The history stays; only the totals restart. */
+const resetAt = () => (S.points && S.points.resetAt) || 0;
+const preReset = r => !!r && r.at <= resetAt();
+function ledgerTotals(log) {
+  const ra = resetAt(), old = new Set(ra ? (S.results || []).filter(preReset).map(r => 'acc-' + r.id) : []);
+  log = log.filter(x => !ra || (x.t > ra && !old.has(x.id)));
+  return log.reduce((a, x) => ({ balance: a.balance + (x.n || 0), earned: a.earned + (x.e != null ? x.e : Math.max(0, x.n || 0)) }), { balance: 0, earned: 0 });
+}
 function applyShared(m) {
   const keepSettings = {}; SYNC_LOCAL.forEach(k => keepSettings[k] = S.settings[k]);
   if (S.settings.apiKey && !(m.settings && m.settings.apiKey)) keepSettings.apiKey = S.settings.apiKey; // a copy without the key never removes it here
@@ -3126,6 +3148,9 @@ function applyShared(m) {
   // A lesson paid on one device and refused on the other: the payment stands, so show it as paid.
   const paid = new Set(S.points.log.map(x => x.id));
   S.results.forEach(r => { if (r.rejected && paid.has('acc-' + r.id)) delete r.rejected; });
+  // Mom reset the points: a result from before it never pays, even if the other device accepted it before it heard.
+  const ra = resetAt(), late = new Set(S.points.log.filter(x => x.t > ra).map(x => x.id));
+  if (ra) S.results.forEach(r => { if (preReset(r) && (r.pending || late.has('acc-' + r.id))) { r.accepted = true; r.pending = false; r.rejected = true; } });
   migrateResults(S.results); // a device still on v17 may have sent results scored the old way
   if (S.week) { // two devices' plans combined: keep it to 3 + 2 slots, no repeats
     const core = [...new Set(S.week.core || [])], bonus = [...new Set(S.week.bonus || [])].filter(id => !core.includes(id));
