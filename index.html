@@ -205,6 +205,8 @@ label{display:block;font-weight:600;margin:16px 0 6px}
 .playbar .mins{font-size:14px;color:var(--muted);white-space:nowrap;font-weight:600}
 .step-label{font-size:13px;font-weight:800;text-transform:uppercase;letter-spacing:.1em;color:var(--primary)}
 .explain-text{font-size:27px;line-height:1.42;letter-spacing:-.01em;margin:16px 0;font-weight:500}
+.try{margin:18px 0 10px;padding:16px;border-radius:20px;border:2px dashed var(--line);background:var(--card)}.try .prompt{margin:8px 0 12px}
+.try-fb{padding:12px 14px;border-radius:14px;font-size:19px;line-height:1.4}.try-fb.ok{background:var(--good-soft)}.try-fb.no{background:var(--soft-bg)}
 .visual{font-size:44px;line-height:1.3;text-align:center;background:var(--fill);border-radius:24px;padding:20px;margin:14px 0;word-break:break-word}
 .alt{background:var(--primary-soft);border-radius:22px;padding:16px 18px;margin:14px 0}
 .alt-h{font-weight:800;color:var(--primary);font-size:13px;letter-spacing:.06em;text-transform:uppercase}
@@ -342,6 +344,9 @@ const CONFIG = {
   RETEST_MAX: 2,                 // retests Mom can give per lesson attempt (after that: re-teach instead)
   FAST_ANSWER_MS: 5000,          // test answers quicker than this are counted for Mom ("answered very fast")
   EXPLAIN_CAP: 3,                // max "explain differently" taps per lesson
+  // Teaching part (Andrew, 2026-12-16: "extend the lesson part"): up to 6 explain cards, each with a quick check,
+  // and up to 4 worked examples, each followed by a "your turn" problem. Older lessons: Mom's "Make the teaching longer".
+  EXPLAIN_MAX: 6, EXAMPLES_MAX: 4,
   API_URL: 'https://api.anthropic.com/v1/messages',
   // Rewards (Andrew, 2026-11-28): points come ONLY from the final test. A perfect test is worth MAX_TEST_DOLLARS
   // (Mom can change it in Rewards); less than perfect pays the same share (80% right = 80% of it). The cap is in
@@ -359,7 +364,7 @@ const CONFIG = {
   WEEK_MIN_MINUTES: 8,           // a finished lesson counts toward the week only with at least this much real work
   WEEK_BONUS: 2,                 // bonus slots Mom can add after the 3 (they unlock once 3 are done)
   // Bonus lessons pay the same as core ones (no 2x: that would make a perfect bonus test $6, over the $3 cap).
-  VERSION: 'v23 · 16 Dec',        // shown on the first screen so you can tell which copy you are running
+  VERSION: 'v24 · 16 Dec',        // shown on the first screen so you can tell which copy you are running
 };
 // NOTE: there is deliberately no API key here. Mom pastes it in Settings.
 
@@ -1238,12 +1243,19 @@ Sound like a great Grade 5 teacher talking to a curious kid. Not like a parent, 
 - Concrete everyday example FIRST (snacks, pizza, games, allowance money, sports, pets), then the idea.
 - Show a new word in action before you name it.
 - Visual language ("Picture 3 pizzas, each cut into 4 slices").
-- Each explain card: max 60 words.
+- Each explain card: 50–90 words: the idea, a concrete example of it, and what it looks like.
+- Teach the WHOLE topic in the explain cards and worked examples, so she could do every practice and test question from them alone. Don't save a concept for the questions.
 - Kind, never shaming. Wrong-answer explanations are one friendly line that shows the right thinking.
 
 SESSION (30–35 minutes total, the app runs it in this order)
-explain cards (1–3, ~1 min each) → worked examples (2–3, ~2 min each) → pencil task 1 → adaptive practice → pencil task 2 → more practice → pencil task 3 → check.
+explain cards (4–6, ~1.5 min each) → worked examples (3–4, ~3 min each) → pencil task 1 → adaptive practice → pencil task 2 → more practice → pencil task 3 → check.
 "offscreen" pencil tasks: 2–3 tasks, 4–6 minutes each ("minutes"), 3–5 problems each, with an answer for every problem. Done on paper away from the screen. Make them meaty enough to fill the time (e.g. show your work, draw a model, write a sentence).
+
+TEACHING PART (about 12–15 minutes; the most important part, so don't rush it)
+- 4–6 explain cards in teaching order: start from what she already knows, add one idea per card, build to the hardest idea of the lesson. Include a card on the most common mistake and how to avoid it.
+- Every explain card has a "check": ONE quick question about that card only (mcq with 3 choices, or numeric for math), easy if she read the card. It doesn't count for anything; it makes her think before moving on. Its "why" is one kind sentence.
+- 3–4 worked examples, easy → harder, each 3–6 "steps". Every step says what to do AND why ("Both fractions have 8 parts, so we can compare the tops."). Use different situations (money, sports, cooking, measuring...). One example may walk through a common mistake and fix it.
+- Every worked example has a "yourTurn": one problem just like it with different numbers or situation, for her to try right after watching (mcq or numeric, same rules as questions, with "expr" for numeric math). Its "why" is one kind sentence showing the right thinking. Don't reuse it as a practice or test question.
 
 QUESTIONS
 practice: 12–15 questions. "tier" 1 = easy warm-up, 2 = on grade level, 3 = stretch. About 5 / 5 / 4. Mix types.
@@ -1280,8 +1292,8 @@ JSON SHAPE
     "meta": { "subject": "math|science|social|literacy", "strand": string, "topic": string, "title": string (short, kid-friendly), "curriculum": string, "expectations": [codes from the list, e.g. "B2.5"], "forMom": string (one sentence: what she'll practice) },
     "concepts": [3–5 short bullets for the parent],
     "passage": null OR { "title": string, "text": string }  (literacy reading lessons; otherwise null),
-    "explain": [ { "text": string, "visual": string (optional emoji picture), "term": string (optional) } ],
-    "examples": [ { "title": string, "problem": string, "visual": string (optional), "steps": [string], "answer": string } ],
+    "explain": [ { "text": string, "visual": string (optional emoji picture), "term": string (optional), "check": { "type": "mcq|numeric", "prompt": string, "choices": [string], "answer": string, "expr": string, "why": string } } ],
+    "examples": [ { "title": string, "problem": string, "visual": string (optional), "steps": [string], "answer": string, "yourTurn": { "type": "mcq|numeric", "prompt": string, "choices": [string], "answer": string, "expr": string, "why": string } } ],
     "practice": [ { "type": "mcq|numeric|short|order|match|sort|fraction|numberline", "tier": 1|2|3, "prompt": string, "choices": [string], "answer": string or [string], "accept": [string], "expr": string, "explanationWrong": string, "explainRef": number, "exp": string (code), "visual": string } ],
     "offscreen": [ { "title": string, "instructions": string, "problems": [string], "answers": [string], "minutes": number } ],
     "check": [ same shape as practice, type mcq or numeric only ],
@@ -1306,7 +1318,7 @@ Set "sequence" to null.` }];
   const splitRule = req.split
     ? 'If this is too much for one 30–35 minute Grade 5 lesson, plan a sequence of 2–3 lessons in teaching order, return it in "sequence", and build ONLY lesson 1 in full in "lesson". Otherwise set "sequence" to null.'
     : 'Make exactly ONE lesson that covers the whole thing. Set "sequence" to null.';
-  const shortRule = req.short ? '\nSHORT CATCH-UP LESSON: this replaces the 30–35 minute session. Total target 15–20 minutes: 1–2 explain cards, 1–2 worked examples, exactly 1 pencil task (about 4 minutes), 5 practice questions and 5 check questions, with at least 3 hands-on activities among the practice questions. Aim at the specific mistakes below; do not re-teach the whole unit.' : '';
+  const shortRule = req.short ? '\nSHORT CATCH-UP LESSON: this replaces the 30–35 minute session. Total target 15–20 minutes: 1–2 explain cards (each with its "check"), 1–2 worked examples (each with its "yourTurn"), exactly 1 pencil task (about 4 minutes), 5 practice questions and 5 check questions, with at least 3 hands-on activities among the practice questions. Aim at the specific mistakes below; do not re-teach the whole unit.' : '';
   if (req.mode === 'topic') return [{ type: 'text', text: `${subj}\nTopic: ${req.topic}${shortRule}\n${splitRule}` }];
   if (req.mode === 'text') return [{ type: 'text', text: `${subj}\nHere is the worksheet or notes text:\n<source>\n${req.text}\n</source>\n${splitRule}` }];
   const block = req.file.kind === 'pdf'
@@ -1555,14 +1567,23 @@ function normQ(q, id, dropped, checkOnly) {
   if (!out.explanationWrong) out.explanationWrong = 'Look at it one more time. You’ve got this!';
   return out;
 }
+/* The teaching part (Andrew, 2026-12-16: make it longer, with more examples). Each explain card can carry a quick
+   "check" and each worked example a "yourTurn" problem. Both are tries: they never count for score or points. */
+function normTry(t) {
+  if (!t || typeof t !== 'object') return null;
+  const ch = arr(t.choices), q = normQ({ type: t.type || (ch.length ? 'mcq' : 'numeric'), prompt: t.prompt || t.problem, choices: ch, answer: t.answer, expr: t.expr, accept: t.accept, explanationWrong: t.why || t.explanationWrong, visual: t.visual, tier: 1 }, 'try', [], true);
+  return q ? { type: q.type, prompt: q.prompt, choices: q.choices, answer: q.answer, accept: q.accept, visual: q.visual, why: q.explanationWrong } : null;
+}
+const normCard = c => typeof c === 'string' ? { text: str(c), visual: '' } : { text: str(c && c.text), visual: str(c && c.visual), term: str(c && c.term), check: normTry(c && c.check) };
+const normExample = e => ({ title: str(e && e.title), problem: str(e && e.problem), visual: str(e && e.visual), steps: arr(e && e.steps).map(str).filter(Boolean), answer: str(e && e.answer), yourTurn: normTry(e && (e.yourTurn || e.tryIt)) });
 function normalizeLesson(raw, subject) {
   if (!raw || typeof raw !== 'object') throw new Error('BAD_LESSON');
   const m = raw.meta || {}, dropped = [];
   const L = {
     meta: { subject: SUBJECTS[m.subject] ? m.subject : subject, strand: str(m.strand), topic: str(m.topic), title: str(m.title || m.topic) || 'Today’s lesson', grade: 5, curriculum: str(m.curriculum), expectations: arr(m.expectations).map(str).slice(0, 6), forMom: str(m.forMom), sequencePosition: 1, sequenceTotal: 1, sequenceId: null },
     concepts: arr(raw.concepts).map(str).filter(Boolean).slice(0, 5),
-    explain: arr(raw.explain).map(c => typeof c === 'string' ? { text: str(c), visual: '' } : { text: str(c && c.text), visual: str(c && c.visual), term: str(c && c.term) }).filter(c => c.text).slice(0, 3),
-    examples: arr(raw.examples).map(e => ({ title: str(e && e.title), problem: str(e && e.problem), visual: str(e && e.visual), steps: arr(e && e.steps).map(str).filter(Boolean), answer: str(e && e.answer) })).filter(e => e.problem && e.steps.length).slice(0, 3),
+    explain: arr(raw.explain).map(normCard).filter(c => c.text).slice(0, CONFIG.EXPLAIN_MAX),
+    examples: arr(raw.examples).map(normExample).filter(e => e.problem && e.steps.length).slice(0, CONFIG.EXAMPLES_MAX),
     practice: [], offscreen: [], check: [],
     reward: {},
   };
@@ -1580,7 +1601,8 @@ function normalizeLesson(raw, subject) {
   [...L.practice, ...L.check].forEach(q => { q.explainRef = clamp(q.explainRef, 0, ne - 1); });
   return L;
 }
-const estMinutes = L => Math.round((L.passage ? 4 : 0) + L.explain.length * 1 + L.examples.length * 2 + L.offscreen.reduce((s, o) => s + o.minutes, 0) + L.practice.length * 0.9 + Math.min(L.check.length, testLen(L)) * 0.8);
+const teachMinutes = L => L.explain.reduce((m, c) => m + (c.check ? 1.5 : 1), 0) + L.examples.reduce((m, e) => m + (e.yourTurn ? 3 : 2), 0);
+const estMinutes = L => Math.round((L.passage ? 4 : 0) + teachMinutes(L) + L.offscreen.reduce((s, o) => s + o.minutes, 0) + L.practice.length * 0.9 + Math.min(L.check.length, testLen(L)) * 0.8);
 
 /* ---------- Generation job (one at a time, in memory) ---------- */
 let GEN = null;
@@ -1700,6 +1722,8 @@ VIEWS.summary = ({ id }) => {
   <h3>What she’ll practice</h3>
   ${m.forMom ? `<p>${esc(m.forMom)}</p>` : ''}
   ${keyCheckCard(L)}
+  <p class="muted">Teaching part: ${L.explain.length} explain card${L.explain.length === 1 ? '' : 's'} · ${L.examples.length} worked example${L.examples.length === 1 ? '' : 's'} · about ${Math.round(teachMinutes(L))} min</p>
+  ${canLengthen(L) ? `<button class="ghost" data-a="lengthenTeach" data-v="${id}">📖 Make the teaching part longer (about 5–10¢)</button>` : ''}
   <p class="muted">${L.practice.length} practice questions (easy → harder) · ${L.offscreen.length} pencil tasks · ${Math.min(testLen(L), L.check.length)}-question final test from a bank of ${L.check.length}${isShortLesson(L) ? ' (short catch-up lesson)' : ''} · about ${estMinutes(L)} min</p>
   ${L.check.length < bankWant(L) ? `<div class="card" style="border:2px solid var(--accent)">${L.check.length < testLen(L) ? `<b>The final test has only ${L.check.length} question${L.check.length === 1 ? '' : 's'}.</b> A full test has ${testLen(L)}.${testReady(L) ? '' : ` ${esc(kidName())} can’t take it, and it can’t go in her week, until it has at least ${CONFIG.TEST_MIN}.`}` : `<b>The test bank has ${L.check.length} questions.</b>`} A full bank has ${bankWant(L)}, enough for her test and a retest with questions she hasn’t seen.<button class="ghost" style="margin-top:10px" data-a="topUpChecks" data-v="${id}">Build the test bank: ${bankWant(L) - L.check.length} more questions (about ${(bankWant(L) - L.check.length) > 15 ? '10–15' : '5'}¢)</button></div>` : ''}
   <button class="big primary" data-a="startLesson" data-v="${id}">▶ ${L.status === 'done' ? 'Do it again' : inWeek(id) ? 'Hand it to ' + esc(kidName()) : 'START'}</button>
@@ -1737,6 +1761,50 @@ A.freshQs = async (id, el) => {
     L.meta.short = isShortLesson(L);
     save(); toast('New questions ready.');
   } catch (e) { toast(writeError(e)); } finally { writeEnd(); }
+  render();
+};
+/* Older lessons have 1-3 short explain cards and 2-3 examples. This adds cards (after the ones she knows, so every
+   question still points at the card it was written for), quick checks, more worked examples and "your turn" tries. */
+const canLengthen = L => !isShortLesson(L) && (L.explain.length < 4 || L.examples.length < 3 || L.explain.some(c => !c.check) || L.examples.some(e => !e.yourTurn));
+const LENGTHEN_SYSTEM = `TEACHING EXPANSION. A Grade 5 lesson (Ontario, age 10, iPad app) teaches too briefly. Make its teaching part longer and richer (target 12–15 minutes) WITHOUT changing or removing anything already there. Return ONE JSON object and nothing else (no markdown, no comments):
+{ "insert": [ { "after": number, "text": string, "visual": string, "term": string, "check": TRY } ],
+  "checks": [ { "card": number, ...TRY } ],
+  "examples": [ { "title": string, "problem": string, "visual": string, "steps": [string], "answer": string, "yourTurn": TRY } ],
+  "yourTurns": [ { "example": number, ...TRY } ] }
+TRY = { "type": "mcq" or "numeric", "prompt": string, "choices": [3 strings, mcq only; "answer" is one of them word for word], "answer": string, "expr": string (numeric math: plain arithmetic that computes the answer), "why": string (one kind sentence showing the right thinking) }.
+- "insert": new explain cards. "after" is the index of the existing card the new one follows (-1 = before the first). Bring the total to 4–6 cards in teaching order: fill gaps between existing cards, add a card on the most common mistake. 50–90 words each, one idea per card, concrete everyday example first, short sentences.
+- "checks": a quick check for every EXISTING card listed as having none ("card" = its index). Every inserted card has its own "check". A check asks about that card only and is easy if she read it.
+- "examples": new worked examples so the total is 3–4, easy → harder, different situations, 3–6 steps each, every step says what to do AND why. Each has a "yourTurn": a problem just like it with different numbers.
+- "yourTurns": one for every EXISTING example listed as having none ("example" = its index).
+Teach only what the lesson's concepts cover. Canadian context, metric, dollars. Neutral and secular. Work every answer out carefully.`;
+async function lengthenTeaching(L) {
+  const text = await callClaude({ model: CONFIG.AUTHOR_MODEL, effort: 'low', maxTokens: 12000, system: LENGTHEN_SYSTEM,
+    content: [{ type: 'text', text: `Subject: ${SUBJECTS[L.meta.subject]?.label}. Lesson: ${L.meta.title}.\n${L.passage ? 'Reading passage:\n' + L.passage.text + '\n' : ''}What is taught:\n${L.concepts.join('\n')}\nExisting explain cards:\n${L.explain.map((c, i) => `${i}: ${c.text}${c.check ? '' : ' (no check yet)'}`).join('\n')}\nExisting worked examples:\n${L.examples.map((e, i) => `${i}: ${e.problem} | steps: ${e.steps.join(' / ')} | answer: ${e.answer}${e.yourTurn ? '' : ' (no yourTurn yet)'}`).join('\n') || '(none)'}\nRoom for ${Math.max(0, CONFIG.EXPLAIN_MAX - L.explain.length)} more card(s) and ${Math.max(0, CONFIG.EXAMPLES_MAX - L.examples.length)} more example(s).\nPractice questions (don't reuse them):\n${L.practice.map(q => q.prompt).join('\n').slice(0, 3000)}` }] });
+  const out = extractJSON(text), n = L.explain.length;
+  let room = CONFIG.EXPLAIN_MAX - n, added = 0;
+  const after = {}; // old index (-1..n-1) -> new cards that follow it
+  arr(out.insert).forEach(c => { const card = normCard(c); if (!card.text || room <= 0) return; const k = clamp(Math.round(+(c && c.after)), -1, n - 1); const at = Number.isFinite(k) ? k : n - 1; (after[at] = after[at] || []).push(card); room--; added++; });
+  arr(out.checks).forEach(c => { const i = Math.round(+(c && c.card)), t = normTry(c); if (t && L.explain[i] && !L.explain[i].check) { L.explain[i].check = t; added++; } });
+  arr(out.yourTurns).forEach(c => { const i = Math.round(+(c && c.example)), t = normTry(c); if (t && L.examples[i] && !L.examples[i].yourTurn) { L.examples[i].yourTurn = t; added++; } });
+  const exs = arr(out.examples).map(normExample).filter(e => e.problem && e.steps.length).slice(0, Math.max(0, CONFIG.EXAMPLES_MAX - L.examples.length));
+  added += exs.length;
+  if (!added) throw new Error('BAD_LESSON');
+  const list = [...(after[-1] || [])], map = [];
+  L.explain.forEach((c, i) => { map[i] = list.length; list.push(c, ...(after[i] || [])); });
+  L.explain = list; L.examples.push(...exs);
+  const re = q => { if (q && Number.isInteger(q.explainRef) && map[q.explainRef] != null) q.explainRef = map[q.explainRef]; };
+  [...L.practice, ...L.check].forEach(re);
+  S.review.filter(r => r.lessonId === L.id).forEach(r => re(r.q));
+  return added;
+}
+A.lengthenTeach = async (id, el) => {
+  const L = S.lessons[id]; if (!L) return;
+  if (!S.settings.apiKey) { toast('Add your Claude key in Settings first.'); return; }
+  if (S.attempt && S.attempt.lessonId === id) { toast(kidName() + ' is part-way through this lesson. Try again after she finishes it.'); return; }
+  if (!confirm('Add more explanation cards, worked examples and quick “try it” questions to this lesson? It uses about 5–10¢. Nothing already in the lesson changes.')) return;
+  el.disabled = true; el.textContent = 'Writing more teaching… keep this screen open'; await writeStart();
+  try { await lengthenTeaching(L); save(); toast(`Teaching part is now ${L.explain.length} cards and ${L.examples.length} examples, about ${Math.round(teachMinutes(L))} min.`); }
+  catch (e) { toast(e.message === 'BAD_LESSON' ? 'Couldn’t make good ones this time. Try again.' : writeError(e)); } finally { writeEnd(); }
   render();
 };
 A.topUpChecks = async (id, el) => {
@@ -2181,7 +2249,7 @@ function ensureStep() {
 function remainingMin(a) {
   const L = curLesson(); let m = 0;
   a.steps.slice(a.si).forEach((st, j) => {
-    if (st.k === 'explain') m += 1; else if (st.k === 'passage') m += 4; else if (st.k === 'example') m += 2; else if (st.k === 'pencil') m += (L && L.offscreen[st.i] ? L.offscreen[st.i].minutes : 4);
+    if (st.k === 'explain') m += L && L.explain[st.i] && L.explain[st.i].check ? 1.5 : 1; else if (st.k === 'passage') m += 4; else if (st.k === 'example') m += L && L.examples[st.i] && L.examples[st.i].yourTurn ? 3 : 2; else if (st.k === 'pencil') m += (L && L.offscreen[st.i] ? L.offscreen[st.i].minutes : 4);
     else if (st.k === 'practice') m += 0.9 * Math.max(0, st.n - (j === 0 ? (a.sub.done || 0) : 0)); else m += 0.8;
   });
   return Math.max(1, Math.round(m));
@@ -2214,7 +2282,7 @@ VIEWS.play.after = () => {
   if (st && st.k === 'pencil' && (a.sub.phase || 'work') === 'work') {
     TIMER = setInterval(() => { const b = $('#doneBtn'); if (!b) return; const w = pencilWait(); b.disabled = w > 0; b.textContent = w > 0 ? `I’m done (${w}s)` : 'I’m done — show answers'; if (w <= 0) clearInterval(TIMER); }, 1000);
   }
-  const si = $('#shortIn'); if (si) si.focus();
+  const si = $('#shortIn') || $('#tryIn'); if (si) si.focus();
 };
 /* The final test is its own sitting (Andrew, 2026-11-23): after the lesson part she can start it or take a break.
    During the test she doesn't see right or wrong; every answer is shown at the end. */
@@ -2248,8 +2316,33 @@ function explainCard(i, isInterject) {
   <p class="explain-text">${esc(c.text)}</p>
   ${alts.map(t => `<div class="alt"><div class="alt-h">Another way to see it 💡</div><p>${esc(t)}</p></div>`).join('')}
   <button class="ghost" data-a="explainDiff" data-v="${i}" ${left <= 0 || EXPLAINING ? 'disabled' : ''}>${EXPLAINING ? 'Thinking… 🤔' : '🔄 Explain it differently'} <small>(${Math.max(0, left)} left)</small></button>
-  <button class="big primary" data-a="${isInterject ? 'endInterject' : 'next'}">${isInterject ? 'Back to practice →' : 'Next →'}</button></div>`;
+  ${!isInterject && c.check ? tryBox(c.check, 'Quick check 🤔') : ''}
+  ${!isInterject && c.check && !a.sub.tryFb ? '' : `<button class="big primary" data-a="${isInterject ? 'endInterject' : 'next'}">${isInterject ? 'Back to practice →' : 'Next →'}</button>`}</div>`;
 }
+/* A try on the teaching cards: one go, then she sees the answer and why. Never scored, never logged. */
+function tryBox(t, label) {
+  const fb = S.attempt.sub.tryFb;
+  const body = fb
+    ? `<div class="try-fb ${fb.ok ? 'ok' : 'no'}"><b>${fb.ok ? 'Yes! ✅' : 'Not quite.'}</b> ${fb.ok ? '' : `The answer is <b>${esc(answerText(t))}</b>. `}${esc(t.why || '')}</div>`
+    : t.type === 'mcq'
+      ? `<div class="choices">${t.choices.map((c, k) => `<button class="choice" data-a="tryPick" data-v="${k}">${esc(c)}</button>`).join('')}</div>`
+      : `<input id="tryIn" inputmode="decimal" autocomplete="off" placeholder="Your answer"><button class="big secondary" style="margin-top:10px" data-a="tryNum">Check my answer</button>`;
+  return `<div class="try"><div class="alt-h">${label}</div>${t.visual ? `<div class="visual">${esc(t.visual)}</div>` : ''}<p class="prompt">${esc(t.prompt)}</p>${body}</div>`;
+}
+function curTry() {
+  const a = S.attempt, st = a && a.steps[a.si], L = curLesson();
+  if (!st || !L) return null;
+  if (st.k === 'explain' && a.interject == null) return L.explain[st.i] && L.explain[st.i].check;
+  if (st.k === 'example') return L.examples[st.i] && L.examples[st.i].yourTurn;
+  return null;
+}
+function tryAnswer(given) {
+  const a = S.attempt, t = curTry(); if (!t || a.sub.tryFb) return;
+  if (given === '' || given == null) { toast('Type an answer first.'); return; }
+  touch(); a.sub.tryFb = { ok: judge(t, given), given: str(given) }; save(); render();
+}
+A.tryPick = v => { const t = curTry(); if (t && t.choices) tryAnswer(t.choices[+v]); };
+A.tryNum = () => { const el = $('#tryIn'); tryAnswer(el ? str(el.value) : ''); };
 function reteachCard(r) {
   const L = S.lessons[r.lessonId], c = L && L.explain[clamp(r.q.explainRef || 0, 0, L.explain.length - 1)];
   if (r.cause === 'idea' && c) return `<div class="card"><div class="step-label">Let’s look at the idea again 👀</div>${c.visual ? `<div class="visual">${esc(c.visual)}</div>` : ''}<p class="explain-text">${esc(c.text)}</p><button class="big primary" data-a="seenReteach">Try it again →</button></div>`;
@@ -2269,7 +2362,7 @@ function exampleCard(i) {
   ${ex.visual ? `<div class="visual">${esc(ex.visual)}</div>` : ''}
   <p class="prompt">${esc(ex.problem)}</p>
   <ol class="steps">${ex.steps.slice(0, shown).map(s => `<li>${esc(s)}</li>`).join('')}</ol>
-  ${all ? `${ex.answer ? `<div class="answer-line">✅ ${esc(ex.answer)}</div>` : ''}<button class="big primary" data-a="next">Next →</button>`
+  ${all ? `${ex.answer ? `<div class="answer-line">✅ ${esc(ex.answer)}</div>` : ''}${ex.yourTurn ? tryBox(ex.yourTurn, 'Your turn ✏️') : ''}${ex.yourTurn && !a.sub.tryFb ? '' : '<button class="big primary" data-a="next">Next →</button>'}`
         : `<button class="big secondary" data-a="revealStep">${shown ? 'Show the next step 👇' : 'Show the first step 👇'}</button>`}</div>`;
 }
 const PENCIL_WAIT = 45;

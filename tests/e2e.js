@@ -27,8 +27,10 @@ function lessonJSON(title, subject = 'math') {
   return {
     meta: { subject, title, topic: title, expectations: [], forMom: 'Practice with ' + title },
     concepts: ['Equal parts', 'Naming fractions'],
-    explain: [{ text: 'A fraction names equal parts of a whole.' }, { text: 'The bottom number says how many equal parts.' }],
-    examples: [{ title: 'Pizza', problem: 'A pizza has 4 slices. You eat 1. What fraction?', steps: ['Count all slices: 4', 'Count eaten: 1'], answer: '1/4' }],
+    explain: [{ text: 'A fraction names equal parts of a whole.', check: { type: 'mcq', prompt: 'Are the parts of a fraction equal?', choices: ['Yes', 'No', 'Sometimes'], answer: 'Yes', why: 'A fraction always uses equal parts.' } },
+      { text: 'The bottom number says how many equal parts.' }],
+    examples: [{ title: 'Pizza', problem: 'A pizza has 4 slices. You eat 1. What fraction?', steps: ['Count all slices: 4', 'Count eaten: 1'], answer: '1/4',
+      yourTurn: { type: 'numeric', prompt: 'A cake has 8 pieces. How many pieces make a whole?', answer: '8', expr: '8', why: 'All 8 pieces together are the whole cake.' } }],
     offscreen: [{ title: 'Draw it', instructions: 'Draw these.', problems: ['Draw 1/2', 'Draw 1/3'], answers: ['half shaded', 'one third shaded'], minutes: 3 }],
     practice: [
       { type: 'mcq', tier: 1, prompt: 'Which is one half?', choices: ['1/2', '1/3', '2/3'], answer: '1/2', explanationWrong: wrong, explainRef: 0 },
@@ -77,6 +79,22 @@ function sse(text) {
   return ev({ type: 'message_start' }) + ev({ type: 'content_block_delta', delta: { type: 'text_delta', text } }) + ev({ type: 'message_delta', delta: { stop_reason: 'end_turn' } }) + ev({ type: 'message_stop' });
 }
 
+// What the fake Sonnet sends back for Mom's "Make the teaching part longer".
+const LENGTHEN = {
+  insert: [
+    { after: -1, text: 'You already share things fairly: a sandwich cut down the middle gives two equal halves.', check: { type: 'mcq', prompt: 'Two equal parts are called…', choices: ['halves', 'thirds', 'quarters'], answer: 'halves', why: 'Two equal parts are halves.' } },
+    { after: 0, text: 'The top number counts the parts you are talking about.', check: { type: 'numeric', prompt: 'In 3/5, how many parts are we talking about?', answer: '3', expr: '3', why: 'The top number is 3.' } },
+    { after: 1, text: 'Common mistake: bigger bottom number does not mean bigger pieces.' },
+  ],
+  checks: [{ card: 1, type: 'mcq', prompt: 'In 1/4, how many equal parts is the whole cut into?', choices: ['1', '4', '5'], answer: '4', why: 'The bottom number says 4 parts.' }, { card: 0, type: 'mcq', prompt: 'Can the parts of a fraction be different sizes?', choices: ['No', 'Yes'], answer: 'No', why: 'They must be equal.' }, { card: 9, type: 'mcq', prompt: 'No such card', choices: ['a', 'b'], answer: 'a' }],
+  examples: [
+    { title: 'Chocolate bar', problem: 'A bar has 6 pieces. You eat 2. What fraction did you eat?', steps: ['Count all pieces: 6, the bottom number', 'Count eaten: 2, the top number'], answer: '2/6',
+      yourTurn: { type: 'numeric', prompt: 'A pie has 5 slices. You eat 2. How many slices are left?', answer: '3', expr: '5-2', why: '5 take away 2 is 3.' } },
+    { title: 'Bad key', problem: 'Broken one', steps: ['x'], answer: '1', yourTurn: { type: 'numeric', prompt: 'What is 2 + 2?', answer: '5', expr: '2+2', why: 'oops' } },
+  ],
+  yourTurns: [],
+};
+
 /* ---------------- harness ---------------- */
 const TESTS = [];
 const test = (name, fn) => TESTS.push({ name, fn });
@@ -113,6 +131,10 @@ async function open({ time = WED, state, claudeCalls, init, realMin } = {}) {
       if (page.topUpFails) return route.fulfill({ status: 500, contentType: 'application/json', body: '{"error":{"message":"overloaded"}}' });
       const n = +(all.match(/Write exactly (\d+)/) || [0, 3])[1];
       return route.fulfill({ status: 200, contentType: 'text/event-stream', body: sse(JSON.stringify({ check: topup(page, n) })) });
+    }
+    if (/TEACHING EXPANSION/.test(body.system || '')) {
+      page.lengthens = (page.lengthens || []).concat(all);
+      return route.fulfill({ status: 200, contentType: 'text/event-stream', body: sse(JSON.stringify(page.lengthenReply || LENGTHEN)) });
     }
     if (page.dropWhileHidden && /sonnet/.test(body.model)) { // the iPad locks while the lesson is being written
       await page.evaluate(() => { Object.defineProperty(document, 'hidden', { configurable: true, get: () => true }); document.dispatchEvent(new Event('visibilitychange')); });
@@ -195,7 +217,17 @@ async function freshWithLessons(titles, opts = {}) {
  *  wrong:   set of question prompts to answer wrongly
  *  explainDifferently: tap "Explain it differently" on the first card
  */
-async function play(page, { minutes = 15, wrong = [], explainDifferently = false, cause, stopAt } = {}) {
+/* Next on a teaching card, answering its quick check / "your turn" first if it has one. */
+async function nextT(page) {
+  const t = await page.evaluate(() => S.attempt && !S.attempt.sub.tryFb ? curTry() : null);
+  if (t) await tryIt(page, t, false);
+  return act(page, 'next');
+}
+async function tryIt(page, t, bad) {
+  if (t.type === 'mcq') return act(page, 'tryPick', String(t.choices.indexOf(bad ? t.choices.find(c => c !== t.answer) : t.answer)));
+  await page.fill('#tryIn', bad ? '999' : t.answer); return act(page, 'tryNum');
+}
+async function play(page, { minutes = 15, wrong = [], explainDifferently = false, cause, stopAt, tryWrong = false } = {}) {
   await page.waitForFunction(() => view.name === 'play');
   const per = Math.floor(minutes * MIN / 30); // a full lesson is about 30 taps
   for (let guard = 0; guard < 120; guard++) {
@@ -203,17 +235,17 @@ async function play(page, { minutes = 15, wrong = [], explainDifferently = false
     const st = await page.evaluate(() => {
       if (view.name !== 'play' || !S.attempt) return { done: true, view: view.name };
       const a = S.attempt, s = a.steps[a.si], q = curQ();
-      return { k: s && s.k, interject: a.interject, fb: a.sub.fb ? { correct: a.sub.fb.correct, hidden: !!a.sub.fb.hidden } : null, phase: a.sub.phase || 'work', shown: a.sub.shown || 0, ex: s && s.k === 'example' ? curLesson().examples[s.i].steps.length : 0,
+      return { k: s && s.k, interject: a.interject, fb: a.sub.fb ? { correct: a.sub.fb.correct, hidden: !!a.sub.fb.hidden } : null, phase: a.sub.phase || 'work', shown: a.sub.shown || 0, ex: s && s.k === 'example' ? curLesson().examples[s.i].steps.length : 0, tryOpen: !!(curTry() && !a.sub.tryFb), tryQ: curTry(),
         q: q && { type: q.type, prompt: q.prompt, choices: q.choices, answer: q.answer, pairs: q.pairs, items: q.items, n: q.n, d: q.d, min: q.min, max: q.max, target: q.target }, shuf: a.sub.shuf, seen: a.sub.seen };
     });
     if (st.done) return st.view;
     if (stopAt && st.q && !st.fb && st.interject == null && st.q.type === stopAt) return 'stopped';
     await tick(page, per);
     if (st.interject != null && st.k === 'practice' && !st.fb) { await act(page, 'endInterject'); continue; }
-    if (st.k === 'explain') { if (explainDifferently) { explainDifferently = false; await act(page, 'explainDiff', '0'); await page.waitForFunction(() => !EXPLAINING); } await act(page, 'next'); continue; }
+    if (st.k === 'explain') { if (explainDifferently) { explainDifferently = false; await act(page, 'explainDiff', '0'); await page.waitForFunction(() => !EXPLAINING); } if (st.tryOpen) { await tryIt(page, st.tryQ, tryWrong); continue; } await act(page, 'next'); continue; }
     if (st.k === 'passage' || st.k === 'fixintro') { await act(page, 'next'); continue; }
     if (st.k === 'testintro') { if (stopAt === 'testintro') return 'stopped'; await act(page, 'testGo'); continue; }
-    if (st.k === 'example') { if (st.shown < st.ex) await act(page, 'revealStep'); else await act(page, 'next'); continue; }
+    if (st.k === 'example') { if (st.shown < st.ex) await act(page, 'revealStep'); else if (st.tryOpen) await tryIt(page, st.tryQ, tryWrong); else await act(page, 'next'); continue; }
     if (st.k === 'pencil') {
       if (st.phase === 'work') { await tick(page, 46e3); await page.waitForFunction(() => !document.querySelector('#doneBtn').disabled, null, { timeout: 5000 }); await act(page, 'pencilDone'); }
       else await act(page, 'pencilNext');
@@ -363,7 +395,7 @@ test('flag a question: not counted against her, Mom sees it', async () => {
   await kidLogin(page);
   await act(page, 'kidStart', ids[0]);
   // go to the first question and flag it
-  for (let i = 0; i < 12; i++) { if (await page.locator('[data-a="flagQ"]').count()) break; await tick(page, MIN); const k = await page.evaluate(() => S.attempt.steps[S.attempt.si].k); if (k === 'example') await act(page, (await page.locator('[data-a="revealStep"]').count()) ? 'revealStep' : 'next'); else if (k === 'pencil') { await tick(page, 46e3); await page.waitForFunction(() => !document.querySelector('#doneBtn').disabled); await act(page, 'pencilDone'); await act(page, 'pencilNext'); } else await act(page, 'next'); }
+  for (let i = 0; i < 12; i++) { if (await page.locator('[data-a="flagQ"]').count()) break; await tick(page, MIN); const k = await page.evaluate(() => S.attempt.steps[S.attempt.si].k); if (k === 'example') ((await page.locator('[data-a="revealStep"]').count()) ? await act(page, 'revealStep') : await nextT(page)); else if (k === 'pencil') { await tick(page, 46e3); await page.waitForFunction(() => !document.querySelector('#doneBtn').disabled); await act(page, 'pencilDone'); await act(page, 'pencilNext'); } else await nextT(page); }
   await act(page, 'flagQ');
   await play(page, { minutes: 12 });
   const r = await S(page, 'S.results[0]');
@@ -1437,7 +1469,7 @@ test('Aanya checks her paper against the answers without marking it', async () =
   await page.evaluate(id => addToWeek(id, true), ids[0]);
   await kidLogin(page);
   await act(page, 'kidStart', ids[0]);
-  for (let i = 0; i < 12; i++) { const k = await page.evaluate(() => S.attempt.steps[S.attempt.si].k); if (k === 'pencil') break; await tick(page, MIN); if (k === 'example') await act(page, (await page.locator('[data-a="revealStep"]').count()) ? 'revealStep' : 'next'); else await act(page, 'next'); }
+  for (let i = 0; i < 12; i++) { const k = await page.evaluate(() => S.attempt.steps[S.attempt.si].k); if (k === 'pencil') break; await tick(page, MIN); if (k === 'example') ((await page.locator('[data-a="revealStep"]').count()) ? await act(page, 'revealStep') : await nextT(page)); else await nextT(page); }
   await tick(page, 46e3); await page.waitForFunction(() => !document.querySelector('#doneBtn').disabled); await act(page, 'pencilDone');
   const t = await text(page);
   ok(t.includes('half shaded') && t.includes('I checked my paper'), 'she sees the answers and one button');
@@ -1497,9 +1529,9 @@ test('flagging a practice question just gives her the next practice question (no
     await tick(page, MIN);
     if (st.k === 'practice' && st.interject != null && !st.fb) { await act(page, 'endInterject'); continue; }
     if (st.k === 'pencil') { if (await page.locator('#doneBtn').count()) { await tick(page, 46e3); await page.waitForFunction(() => !document.querySelector('#doneBtn').disabled); await act(page, 'pencilDone'); } else await act(page, 'pencilNext'); continue; }
-    if (st.k === 'example') { await act(page, (await page.locator('[data-a="revealStep"]').count()) ? 'revealStep' : 'next'); continue; }
+    if (st.k === 'example') { (await page.locator('[data-a="revealStep"]').count()) ? await act(page, 'revealStep') : await nextT(page); continue; }
     if (st.k === 'practice' && st.q && !st.fb) { const q = await page.evaluate(() => { const q = curQ(); return { type: q.type, prompt: q.prompt, choices: q.choices, answer: q.answer, pairs: q.pairs, items: q.items, n: q.n, min: q.min, max: q.max, target: q.target }; }); await answer(page, q, await page.evaluate(() => S.attempt.sub.shuf), false); continue; }
-    await act(page, 'next');
+    await nextT(page);
   }
   const before = await page.evaluate(() => ({ si: S.attempt.si, q: curQ().prompt }));
   const q = await page.evaluate(() => { const q = curQ(); return { type: q.type, prompt: q.prompt, choices: q.choices, answer: q.answer, pairs: q.pairs, items: q.items, n: q.n, min: q.min, max: q.max, target: q.target }; });
@@ -1958,6 +1990,80 @@ test('reset points to 0 syncs: the other device can’t bring old points back, e
     eq(await laptop.evaluate(() => S.points.balance), 50, 'new points after the reset sync as usual');
   } finally { await closeOther(ipad); }
   return laptop;
+});
+
+/* =========================================================
+   v24: a longer teaching part (Andrew, 2026-12-16)
+   ========================================================= */
+test('teaching tries: Next waits for the quick check and "your turn"; a wrong try shows the answer and changes nothing', async () => {
+  const { page, ids } = await freshWithLessons(['Topic Teach']);
+  await page.evaluate(id => addToWeek(id, true), ids[0]);
+  await kidLogin(page);
+  await page.evaluate(() => go('kidHome'));
+  await act(page, 'kidStart', ids[0]);
+  await page.waitForFunction(() => view.name === 'play');
+  while (await page.evaluate(() => S.attempt.steps[S.attempt.si].k !== 'explain')) await page.evaluate(() => A.next()); // skip warm-ups if any
+  eq(await page.locator('[data-a="next"]').count(), 0, 'no Next before the quick check');
+  ok((await text(page)).includes('Quick check'), 'quick check on the card');
+  await act(page, 'tryPick', String(await page.evaluate(() => curTry().choices.findIndex(c => c !== 'Yes'))));
+  const t = await text(page);
+  ok(t.includes('Not quite') && t.includes('The answer is Yes') && t.includes('A fraction always uses equal parts.'), 'shows the answer and why');
+  eq(await page.locator('[data-a="next"]').count(), 1, 'Next after trying');
+  const v = await play(page, { minutes: 20, tryWrong: true });
+  eq(v, 'reward', 'lesson finishes');
+  const r = await page.evaluate(() => S.results[0]);
+  eq([r.checkRight, r.checkTotal, r.dollars], [3, 3, 3], 'wrong tries never touch the test score or pay');
+  ok(!r.log.some(x => /cake|equal\?/.test(x.prompt)), 'tries are not in her result log');
+  return page;
+});
+
+test('a new lesson keeps up to 6 explain cards and 4 examples; a try with a wrong key is dropped', async () => {
+  const page = await open();
+  await momSetup(page);
+  const L = await page.evaluate(raw => {
+    raw.explain = Array.from({ length: 8 }, (_, i) => ({ text: 'Card ' + i }));
+    raw.examples = Array.from({ length: 6 }, (_, i) => ({ problem: 'P' + i, steps: ['s'], answer: 'a', yourTurn: { type: 'numeric', prompt: 'What is 2 + 2?', answer: i ? '4' : '5', expr: '2+2', why: '' } }));
+    return normalizeLesson(raw, 'math');
+  }, lessonJSON('Topic Many'));
+  eq([L.explain.length, L.examples.length], [6, 4], 'caps');
+  eq(L.examples[0].yourTurn, null, 'wrong key dropped (2+2 is not 5)');
+  eq(L.examples[1].yourTurn.answer, '4', 'good try kept');
+  ok(/4–6 explain cards/.test(await page.evaluate(() => AUTHOR_SYSTEM)) && /yourTurn/.test(await page.evaluate(() => AUTHOR_SYSTEM)), 'authoring prompt asks for the longer teaching part');
+  return page;
+});
+
+test('Mom: "Make the teaching part longer" on an old lesson inserts cards, keeps every question pointing at its card', async () => {
+  const { page, ids } = await freshWithLessons(['Topic Old']);
+  const id = ids[0];
+  // An older lesson: two cards, one example, no tries; a review item points at card 1.
+  await page.evaluate(id => { const L = S.lessons[id]; L.explain.forEach(c => delete c.check); L.examples.forEach(e => delete e.yourTurn);
+    S.review.push({ id: 'rv1', lessonId: id, q: JSON.parse(JSON.stringify(L.practice.find(q => q.explainRef === 1))), box: 1, due: todayStr(), cause: '' }); save(); }, id);
+  const before = await page.evaluate(id => { const L = S.lessons[id]; return [...L.practice, ...L.check].map(q => L.explain[q.explainRef].text); }, id);
+  await page.evaluate(id => go('summary', { id }), id);
+  ok((await text(page)).includes('Teaching part: 2 explain cards · 1 worked example'), 'Mom sees the teaching size');
+  await act(page, 'lengthenTeach', id);
+  await page.waitForFunction(() => !WRITING);
+  eq(page.lengthens.length, 1, 'one Sonnet call');
+  const L = await page.evaluate(id => S.lessons[id], id);
+  eq(L.explain.map(c => c.text.slice(0, 12)), ['You already ', 'A fraction n', 'The top numb', 'The bottom n', 'Common mista'], 'new cards slotted around the old ones');
+  eq(L.explain[1].check.answer, 'No', 'old card 0 got its check');
+  eq(L.explain[3].check.answer, '4', 'old card 1 got its check');
+  eq(L.explain[4].check, null, 'a card without a check is still added');
+  eq(L.examples.length, 3, 'two examples added');
+  ok(L.examples[1].yourTurn && L.examples[1].yourTurn.answer === '3' && L.examples[2].yourTurn === null, 'a "your turn" with a wrong key (2+2=5) is dropped');
+  const after = [...L.practice, ...L.check].map(q => L.explain[q.explainRef].text);
+  eq(after, before, 'every question still points at the same card text');
+  eq(await page.evaluate(id => { const r = S.review.find(x => x.id === 'rv1'); return S.lessons[id].explain[r.q.explainRef].text; }, id), 'The bottom number says how many equal parts.', 'review items remapped too');
+  ok((await text(page)).includes('Teaching part: 5 explain cards · 3 worked examples'), 'summary updated');
+  return page;
+});
+
+test('Mom can’t lengthen a lesson Aanya is part-way through', async () => {
+  const { page, ids } = await freshWithLessons(['Topic Busy']);
+  await page.evaluate(id => { addToWeek(id, true); S.todayLessonId = id; A.startPlay(); go('summary', { id }); }, ids[0]);
+  await act(page, 'lengthenTeach', ids[0]);
+  eq(page.lengthens, undefined, 'no call made');
+  return page;
 });
 
 (async () => {
